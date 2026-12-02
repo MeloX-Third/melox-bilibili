@@ -99,3 +99,24 @@ test('folder details preserve read-only collection metadata and the cover fallba
   assert.equal(detail.tracks.hasMore, true);
   assert.equal(detail.tracks.items[0].id, `${bvid}:42`);
 });
+
+
+test('folder list preserves the legacy window and does not report an incomplete total', async () => {
+  const requests = [];
+  const client = { account: { id: 'local-account' }, http: { async request({ url }) {
+    const address = new URL(url);
+    const page = Number(address.searchParams.get('pn'));
+    if (page) requests.push([page, Number(address.searchParams.get('ps'))]);
+    const data = address.pathname.endsWith('/nav') ? { mid: 42 }
+      : page ? { list: Array.from({ length: 40 }, (_, i) => ({ id: (page - 1) * 40 + i + 1 })), has_more: true }
+      : { list: [] };
+    return { status: 200, body: JSON.stringify({ code: 0, data }) };
+  } } };
+  const result = await plugin.userPlaylists(4, 50, client);
+  assert.deepEqual(requests, [[1, 40], [2, 40], [3, 40], [4, 40], [5, 40]]);
+  assert.equal(result.items[0].id, '151');
+  assert.equal(result.items[49].id, '200');
+  assert.equal(result.total, undefined);
+  assert.equal(result.hasMore, true);
+  await assert.rejects(plugin.userPlaylists(5, 50, client), { code: 'UNSUPPORTED_OPERATION' });
+});

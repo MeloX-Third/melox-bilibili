@@ -114,13 +114,19 @@
     const created = await request(host, '/x/v3/fav/folder/created/list-all', queryString({ up_mid: account.id, type: 2 }));
     if (created.code !== 0) fail('NETWORK_REQUEST_FAILED');
     const files = Array.isArray(created.data?.list) ? [...created.data.list] : [];
+    const collectedPageSize = 40;
+    let complete = false;
     for (let pn = 1; pn <= 5; pn++) {
-      const result = await request(host, '/x/v3/fav/folder/collected/list', queryString({ up_mid: account.id, pn, ps: 20, platform: 'web' }));
+      const result = await request(host, '/x/v3/fav/folder/collected/list', queryString({ up_mid: account.id, pn, ps: collectedPageSize, platform: 'web' }));
       if (result.code !== 0) fail('NETWORK_REQUEST_FAILED');
       const rows = result.data?.list;
-      if (!Array.isArray(rows)) break;
+      if (!Array.isArray(rows)) fail('NETWORK_REQUEST_FAILED');
       files.push(...rows);
-      if (result.data?.has_more === false || rows.length < 20) break;
+      if (!rows.length || result.data?.has_more === false ||
+          (result.data?.has_more !== true && rows.length < collectedPageSize)) {
+        complete = true;
+        break;
+      }
     }
     const unique = new Map();
     for (const file of files) {
@@ -128,7 +134,13 @@
       if (mapped && mapped.title.toLowerCase().includes(query.toLowerCase())) unique.set(mapped.id, mapped);
     }
     const offset = (page - 1) * pageSize;
-    return { ...empty, items: [...unique.values()].slice(offset, offset + pageSize), total: unique.size, hasMore: offset + pageSize < unique.size };
+    const end = offset + pageSize;
+    if (!complete && end > unique.size) fail('UNSUPPORTED_OPERATION');
+    return {
+      ...empty, items: [...unique.values()].slice(offset, end),
+      ...(complete ? { total: unique.size } : {}),
+      hasMore: !complete || end < unique.size,
+    };
   }
 
   async function readFolder(id, page, pageSize, host) {
