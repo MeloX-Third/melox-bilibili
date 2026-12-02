@@ -57,3 +57,26 @@ test('the parts page uses stable video and part identities', async () => {
   })));
   assert.deepEqual(Array.from(page.tracks, track => track.id), [`${bvid}:4`, `${bvid}:5`]);
 });
+
+test('account folders use an opaque credential and paginate owned and collected entries', async () => {
+  const client = {
+    account: { id: 'local-account' },
+    http: { async request({ url, credential, headers }) {
+      const address = new URL(url);
+      assert.equal(address.origin, 'https://api.bilibili.com');
+      assert.equal(credential, 'active');
+      assert.equal(headers.Cookie, undefined);
+      const data = address.pathname.endsWith('/nav') ? { mid: 42, uname: 'Listener' }
+        : address.pathname.endsWith('/list-all') ? { list: [{ id: 7, title: 'Owned' }] }
+        : { list: [{ id: 8, type: 21, mid: 9, title: 'Collected' }], has_more: false };
+      return { status: 200, body: JSON.stringify({ code: 0, data }) };
+    } },
+  };
+  assert.equal((await plugin.authenticationStatus(client)).type, 'signedIn');
+  const first = await plugin.userPlaylists(1, 1, client);
+  const second = await plugin.userPlaylists(2, 1, client);
+  assert.equal(first.items[0].id, '7');
+  assert.equal(first.hasMore, true);
+  assert.equal(second.items[0].id, 'season:9:8');
+  assert.equal(second.hasMore, false);
+});

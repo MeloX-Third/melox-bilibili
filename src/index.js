@@ -39,8 +39,8 @@
   }
   const encode = value => encodeURIComponent(value).replace(/[!'()~]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`).replace(/%20/g, '+');
   const queryString = params => Object.keys(params).sort().map(key => `${encode(key)}=${encode(String(params[key]))}`).join('&');
-  async function request(host, path, query = '') {
-    const response = await host.http.request({ url: `${api}${path}${query ? '?' + query : ''}`, headers: { Referer: referer, Accept: 'application/json' } });
+  async function request(host, path, query = '', authenticated = Boolean(host.account)) {
+    const response = await host.http.request({ url: `${api}${path}${query ? '?' + query : ''}`, headers: { Referer: referer, Accept: 'application/json' }, ...(authenticated ? { credential: 'active' } : {}) });
     if (response.status === 429) fail('RATE_LIMITED');
     if (response.status < 200 || response.status >= 300) fail('NETWORK_REQUEST_FAILED');
     return JSON.parse(response.body);
@@ -79,6 +79,81 @@
     if (result.code !== 0 || !result.data) fail('NOT_FOUND');
     return result.data;
   }
+  async function readAccount(host) {
+    if (!host.account) return null;
+    const result = await request(host, '/x/web-interface/nav');
+    if (result.code === -101) return null;
+    if (result.code !== 0 || !Number.isSafeInteger(result.data?.mid) || result.data.mid <= 0) fail('NETWORK_REQUEST_FAILED');
+    return { id: String(result.data.mid), displayName: String(result.data.uname || 'Bilibili').slice(0, 120) };
+  }
+  const numeric = value => /^[1-9][0-9]{0,15}$/.test(String(value ?? ''));
+  function folder(item) {
+    const owner = item.mid || item.upper?.mid;
+    if (!numeric(item.id) || (item.type === 21 && !numeric(owner))) return null;
+    const artworkUrl = permittedUrl(item.cover, images);
+    return { id: item.type === 21 ? `season:${owner}:${item.id}` : String(item.id),
+      title: String(item.title || '收藏夹').slice(0, 1024), ...(artworkUrl ? { artworkUrl } : {}) };
+  }
+  async function folderPage(query, page, pageSize, host) {
+    const account = await readAccount(host);
+    const empty = { items: [], page, pageSize, hasMore: false };
+    if (!account) return empty;
+    const created = await request(host, '/x/v3/fav/folder/created/list-all', queryString({ up_mid: account.id, type: 2 }));
+    if (created.code !== 0) fail('NETWORK_REQUEST_FAILED');
+    const files = Array.isArray(created.data?.list) ? [...created.data.list] : [];
+    for (let pn = 1; pn <= 5; pn++) {
+      const result = await request(host, '/x/v3/fav/folder/collected/list', queryString({ up_mid: account.id, pn, ps: 20, platform: 'web' }));
+      if (result.code !== 0) fail('NETWORK_REQUEST_FAILED');
+      const rows = result.data?.list;
+      if (!Array.isArray(rows)) break;
+      files.push(...rows);
+      if (result.data?.has_more === false || rows.length < 20) break;
+    }
+    const unique = new Map();
+    for (const file of files) {
+      const mapped = folder(file);
+      if (mapped && mapped.title.toLowerCase().includes(query.toLowerCase())) unique.set(mapped.id, mapped);
+    }
+    const offset = (page - 1) * pageSize;
+    return { ...empty, items: [...unique.values()].slice(offset, offset + pageSize), total: unique.size, hasMore: offset + pageSize < unique.size };
+  }
+
+  async function readFolder(id, page, pageSize, host) {
+    const season = /^season:([1-9][0-9]{0,15}):([1-9][0-9]{0,15})$/.exec(id);
+    if (!season && !numeric(id)) fail('INVALID_ARGUMENT');
+    const size = Math.min(pageSize, 5);
+    const result = season
+      ? await request(host, '/x/polymer/web-space/seasons_archives_list', queryString({ mid: season[1], season_id: season[2], page_num: page, page_size: size, sort_reverse: false }))
+      : await request(host, '/x/v3/fav/resource/list', queryString({ media_id: id, pn: page, ps: size, platform: 'web' }));
+    if (result.code === -101) fail('LOGIN_REQUIRED');
+    if (result.code !== 0) fail('NETWORK_REQUEST_FAILED');
+    const data = result.data ?? {};
+    const records = season ? data.archives : data.medias;
+    const rows = Array.isArray(records) ? records : [];
+    const items = [];
+    for (const row of rows.slice(0, size)) {
+      const bvid = row.bvid || row.bv_id;
+      if (!bvidPattern.test(bvid ?? '')) continue;
+      const detail = (row.page > 1 || !(row.cid || row.ugc?.first_cid))
+        ? await view(host, bvid).catch(() => null) : null;
+      const parts = Array.isArray(detail?.pages) && detail.pages.length ? detail.pages : [
+        { cid: detail?.cid || row.cid || row.ugc?.first_cid, duration: row.duration },
+      ];
+      for (const part of parts) {
+        if (items.length >= pageSize) break;
+        const title = part.part && part.part !== row.title ? `${row.title ?? ''} - ${part.part}` : row.title;
+        const item = track(bvid, part.cid, title, row.upper?.name || detail?.owner?.name, row.pic || row.cover, part.duration);
+        if (item) items.push(item);
+      }
+    }
+    const metadata = season ? data.meta : data.info;
+    const total = season ? data.page?.total : metadata?.media_count;
+    const hasMore = typeof data.has_more === 'boolean' ? data.has_more
+      : Number.isSafeInteger(total) ? page * size < total : rows.length >= size;
+    return { summary: { id, title: String(metadata?.title || metadata?.name || '收藏夹').slice(0, 1024) },
+      tracks: { items, page, pageSize, hasMore } };
+  }
+
   const qualityOrder = {
     standard: [30216], high: [30232, 30216], lossless: [30280, 30232, 30216],
     hiResolution: [30280, 30232, 30216], master: [30280, 30232, 30216], immersive: [30250, 30280, 30232, 30216],
@@ -86,6 +161,18 @@
   const tiers = { 30216: 'standard', 30232: 'high', 30280: 'lossless', 30250: 'immersive' };
 
   globalThis.meloxPlugin = {
+    accountSummary: readAccount,
+    async authenticationStatus(host) {
+      const account = await readAccount(host);
+      if (account) return { type: 'signedIn', account };
+      return host.account ? { type: 'expired', accountId: host.account.id } : { type: 'signedOut' };
+    },
+    playlists: (page, size, host) => folderPage('', page, size, host),
+    searchPlaylists: folderPage,
+    userPlaylists: (page, size, host) => folderPage('', page, size, host),
+    playlistDetail: readFolder,
+    async savedAlbums(page, pageSize) { return { items: [], page, pageSize, hasMore: false }; },
+    async followedArtists(page, pageSize) { return { items: [], page, pageSize, hasMore: false }; },
     async search(keyword, page, pageSize, host) {
       const empty = { items: [], page, pageSize, hasMore: false };
       if (!keyword.trim()) return empty;

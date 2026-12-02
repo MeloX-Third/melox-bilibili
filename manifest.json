@@ -1,10 +1,45 @@
 {
   "id": "org.melox.bilibili",
   "name": "Bilibili",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "apiVersion": 1,
   "entry": "index.js",
-  "capabilities": ["search", "playback", "ui"],
-  "networkDomains": ["api.bilibili.com", "i0.hdslb.com", "i1.hdslb.com", "i2.hdslb.com", "upos-sz-mirrorali.bilivideo.com", "upos-sz-mirrorcos.bilivideo.com", "upos-sz-mirrorhw.bilivideo.com", "upos-sz-mirror08c.bilivideo.com"],
-  "contributions": [{"id":"parts","title":"视频分 P","slot":"songMenu"},{"id":"player-parts","title":"视频分 P","slot":"playerMenu"}]
+  "capabilities": [
+    "search",
+    "playback",
+    "ui",
+    "authentication",
+    "userLibrary",
+    "playlists"
+  ],
+  "networkDomains": [
+    "api.bilibili.com",
+    "i0.hdslb.com",
+    "i1.hdslb.com",
+    "i2.hdslb.com",
+    "upos-sz-mirrorali.bilivideo.com",
+    "upos-sz-mirrorcos.bilivideo.com",
+    "upos-sz-mirrorhw.bilivideo.com",
+    "upos-sz-mirror08c.bilivideo.com"
+  ],
+  "contributions": [
+    {
+      "id": "parts",
+      "title": "视频分 P",
+      "slot": "songMenu"
+    },
+    {
+      "id": "player-parts",
+      "title": "视频分 P",
+      "slot": "playerMenu"
+    }
+  ],
+  "authentication": {
+    "type": "apiToken",
+    "header": "Cookie",
+    "prefix": "SESSDATA=",
+    "domains": [
+      "api.bilibili.com"
+    ]
+  }
 }
