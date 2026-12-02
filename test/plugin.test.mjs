@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const sandbox = vm.createContext({});
+vm.runInContext(readFileSync(new URL('../src/index.js', import.meta.url), 'utf8'), sandbox);
+const plugin = sandbox.meloxPlugin;
+const bvid = 'BV1234567890';
+const source = '0123456789abcdef'.repeat(4);
+const mixin = [46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13];
+const host = handler => ({ http: { async request({ url }) {
+  const address = new URL(url);
+  assert.equal(address.hostname, 'api.bilibili.com');
+  if (address.pathname.endsWith('/nav')) {
+    return { status: 200, body: JSON.stringify({ code: -101, data: { wbi_img: {
+      img_url: `https://i0.hdslb.com/${source.slice(0, 32)}.png`, sub_url: `https://i0.hdslb.com/${source.slice(32)}.png`,
+    } } }) };
+  }
+  if (address.pathname.includes('/wbi/')) {
+    const [unsigned, signature] = address.search.slice(1).split('&w_rid=');
+    assert.equal(signature, createHash('md5').update(unsigned + mixin.map(index => source[index]).join('')).digest('hex'));
+  }
+  return { status: 200, body: JSON.stringify(await handler(address)) };
+} } });
+
+test('guest search signs requests and preserves every upstream result across pages', async () => {
+  const mock = host(url => {
+    const page = Number(url.searchParams.get('page'));
+    return { code: 0, data: { numPages: 2, result: Array.from({ length: 20 }, (_, i) => ({
+      bvid, cid: (page - 1) * 20 + i + 1, title: '<em>名称</em>', duration: '2:00',
+    })) } };
+  });
+  const ids = [];
+  for (let page = 1; page <= 8; page++) {
+    const result = await plugin.search('名称 🐈', page, 25, mock);
+    assert.equal(result.hasMore, page < 8);
+    ids.push(...result.items.map(item => item.id));
+  }
+  assert.deepEqual(ids, Array.from({ length: 40 }, (_, i) => `${bvid}:${i + 1}`));
+});
+
+test('playback chooses a permitted audio representation for the selected CID', async () => {
+  const result = await plugin.resolvePlayback({ id: `${bvid}:42` }, 'high', host(url => {
+    assert.equal(url.searchParams.get('cid'), '42');
+    return { code: 0, data: { dash: { audio: [{ id: 30232, baseUrl: 'https://example.org/invalid', backupUrl: ['https://upos-sz-mirrorali.bilivideo.com/audio.m4s'] }] } } };
+  }));
+  assert.equal(result.type, 'playable');
+  assert.equal(result.actualQuality, 'high');
+  assert.equal(result.url, 'https://upos-sz-mirrorali.bilivideo.com/audio.m4s');
+});
+
+test('the parts page uses stable video and part identities', async () => {
+  const page = await plugin.uiPage({ scope: { type: 'track', id: `${bvid}:4` }, index: 1 }, host(() => ({
+    code: 0, data: { pages: [{ cid: 4, part: '第一段', duration: 60 }, { cid: 5, part: '第二段', duration: 90 }] },
+  })));
+  assert.deepEqual(Array.from(page.tracks, track => track.id), [`${bvid}:4`, `${bvid}:5`]);
+});
