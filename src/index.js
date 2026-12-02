@@ -155,8 +155,9 @@
     const data = result.data ?? {};
     const records = season ? data.archives : data.medias;
     const rows = Array.isArray(records) ? records : [];
-    const items = [];
+    const videos = [];
     for (const row of rows.slice(0, size)) {
+      if (!season && row.type != null && row.type !== 2) continue;
       const bvid = row.bvid || row.bv_id;
       if (!bvidPattern.test(bvid ?? '')) continue;
       const detail = (row.page > 1 || !(row.cid || row.ugc?.first_cid))
@@ -164,13 +165,21 @@
       const parts = Array.isArray(detail?.pages) && detail.pages.length ? detail.pages : [
         { cid: detail?.cid || row.cid || row.ugc?.first_cid, duration: row.duration },
       ];
+      const tracks = [];
       for (const part of parts) {
-        if (items.length >= pageSize) break;
+        if (tracks.length >= pageSize) break;
         const title = part.part && part.part !== row.title ? `${row.title ?? ''} - ${part.part}` : row.title;
         const item = track(bvid, part.cid, title, row.upper?.name || detail?.owner?.name, row.pic || row.cover, part.duration);
-        if (item) items.push(item);
+        if (item) tracks.push(item);
       }
+      if (tracks.length) videos.push(tracks);
     }
+    let extraSlots = pageSize - videos.length;
+    const items = videos.flatMap(tracks => {
+      const count = Math.min(tracks.length, 1 + extraSlots);
+      extraSlots -= count - 1;
+      return tracks.slice(0, count);
+    });
     const metadata = season ? data.meta : data.info;
     const total = season ? (data.page?.total ?? metadata?.total) : metadata?.media_count;
     const hasMore = typeof data.has_more === 'boolean' ? data.has_more
