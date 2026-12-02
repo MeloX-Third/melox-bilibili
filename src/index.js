@@ -87,12 +87,25 @@
     return { id: String(result.data.mid), displayName: String(result.data.uname || 'Bilibili').slice(0, 120) };
   }
   const numeric = value => /^[1-9][0-9]{0,15}$/.test(String(value ?? ''));
+  function folderSummary(id, item, { cover, count } = {}) {
+    const text = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
+    const artworkUrl = permittedUrl(item.cover, images) ?? permittedUrl(cover, images);
+    const creatorName = text(item.upper?.name, 4096);
+    const description = text(item.intro, 4096) || text(item.description, 4096);
+    const trackCount = count ?? item.media_count;
+    return {
+      id, title: text(item.title, 1024) || text(item.name, 1024) || '收藏夹',
+      ...(artworkUrl ? { artworkUrl } : {}),
+      ...(creatorName ? { creatorName } : {}),
+      ...(description ? { description } : {}),
+      ...(Number.isInteger(trackCount) && trackCount >= 0 && trackCount <= 2147483647 ? { trackCount } : {}),
+      isEditable: false,
+    };
+  }
   function folder(item) {
     const owner = item.mid || item.upper?.mid;
     if (!numeric(item.id) || (item.type === 21 && !numeric(owner))) return null;
-    const artworkUrl = permittedUrl(item.cover, images);
-    return { id: item.type === 21 ? `season:${owner}:${item.id}` : String(item.id),
-      title: String(item.title || '收藏夹').slice(0, 1024), ...(artworkUrl ? { artworkUrl } : {}) };
+    return folderSummary(item.type === 21 ? `season:${owner}:${item.id}` : String(item.id), item);
   }
   async function folderPage(query, page, pageSize, host) {
     const account = await readAccount(host);
@@ -147,10 +160,10 @@
       }
     }
     const metadata = season ? data.meta : data.info;
-    const total = season ? data.page?.total : metadata?.media_count;
+    const total = season ? (data.page?.total ?? metadata?.total) : metadata?.media_count;
     const hasMore = typeof data.has_more === 'boolean' ? data.has_more
       : Number.isSafeInteger(total) ? page * size < total : rows.length >= size;
-    return { summary: { id, title: String(metadata?.title || metadata?.name || '收藏夹').slice(0, 1024) },
+    return { summary: folderSummary(id, metadata ?? {}, { cover: rows[0]?.cover || rows[0]?.pic, count: total }),
       tracks: { items, page, pageSize, hasMore } };
   }
 

@@ -80,3 +80,22 @@ test('account folders use an opaque credential and paginate owned and collected 
   assert.equal(second.items[0].id, 'season:9:8');
   assert.equal(second.hasMore, false);
 });
+
+
+test('folder details preserve read-only collection metadata and the cover fallback', async () => {
+  const detail = await plugin.playlistDetail('7', 1, 5, host(url => {
+    assert.equal(url.searchParams.get('media_id'), '7');
+    return { code: 0, data: {
+      info: { title: 'Favorites', intro: 'Album notes', upper: { name: 'Listener' }, media_count: 7 },
+      medias: [{ bvid, cid: 42, title: 'Track', cover: '//i0.hdslb.com/cover.jpg' }],
+    } };
+  }));
+  assert.equal(detail.summary.id, '7');
+  assert.equal(detail.summary.creatorName, 'Listener');
+  assert.equal(detail.summary.description, 'Album notes');
+  assert.equal(detail.summary.artworkUrl, 'https://i0.hdslb.com/cover.jpg');
+  assert.equal(detail.summary.trackCount, 7);
+  assert.equal(detail.summary.isEditable, false);
+  assert.equal(detail.tracks.hasMore, true);
+  assert.equal(detail.tracks.items[0].id, `${bvid}:42`);
+});
