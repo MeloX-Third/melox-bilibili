@@ -167,12 +167,19 @@
       ];
       const tracks = [];
       for (const part of parts) {
-        if (tracks.length >= pageSize) break;
+        if (tracks.length >= pageSize) {
+          if (pageSize === 100) fail('UNSUPPORTED_OPERATION');
+          break;
+        }
         const title = part.part && part.part !== row.title ? `${row.title ?? ''} - ${part.part}` : row.title;
         const item = track(bvid, part.cid, title, row.upper?.name || detail?.owner?.name, row.pic || row.cover, part.duration);
         if (item) tracks.push(item);
       }
       if (tracks.length) videos.push(tracks);
+    }
+    // The host requests the full window when adapting old folder pages.
+    if (pageSize === 100 && videos.reduce((sum, tracks) => sum + tracks.length, 0) > pageSize) {
+      fail('UNSUPPORTED_OPERATION');
     }
     let extraSlots = pageSize - videos.length;
     const items = videos.flatMap(tracks => {

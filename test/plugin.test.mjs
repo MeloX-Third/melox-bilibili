@@ -140,3 +140,11 @@ test('a multipart favorite cannot hide later videos on the same page', async () 
     [`${bvid}:1`, `${bvid}:2`, `${bvid}:3`, `${bvid}:4`, `${second}:42`]);
   assert.equal(detail.tracks.hasMore, false);
 });
+
+
+test('a full legacy folder window reports overflow instead of returning partial parts', async () => {
+  const client = host(url => url.pathname.endsWith('/view')
+    ? { code: 0, data: { pages: Array.from({ length: 101 }, (_, i) => ({ cid: i + 1 })) } }
+    : { code: 0, data: { medias: [{ bvid, page: 101 }] } });
+  await assert.rejects(plugin.playlistDetail('7', 1, 100, client), { code: 'UNSUPPORTED_OPERATION' });
+});
