@@ -84,7 +84,9 @@
     const result = await request(host, '/x/web-interface/nav');
     if (result.code === -101) return null;
     if (result.code !== 0 || !Number.isSafeInteger(result.data?.mid) || result.data.mid <= 0) fail('NETWORK_REQUEST_FAILED');
-    return { id: String(result.data.mid), displayName: String(result.data.uname || 'Bilibili').slice(0, 120) };
+    const avatarUrl = permittedUrl(result.data.face, images);
+    return { id: String(result.data.mid), displayName: String(result.data.uname || 'Bilibili').slice(0, 120),
+      ...(avatarUrl ? { avatarUrl } : {}) };
   }
   const numeric = value => /^[1-9][0-9]{0,15}$/.test(String(value ?? ''));
   function folderSummary(id, item, { cover, count } = {}) {

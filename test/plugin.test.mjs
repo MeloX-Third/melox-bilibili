@@ -148,3 +148,14 @@ test('a full legacy folder window reports overflow instead of returning partial 
     : { code: 0, data: { medias: [{ bvid, page: 101 }] } });
   await assert.rejects(plugin.playlistDetail('7', 1, 100, client), { code: 'UNSUPPORTED_OPERATION' });
 });
+
+test('account summary includes only an avatar on the declared image domains', async () => {
+  for (const face of ['http://i0.hdslb.com/user.png', 'https://unlisted.example/avatar.png']) {
+    const client = {account:{id:'local-account'}, http:{async request() {
+      return {status:200,body:JSON.stringify({code:0,data:{mid:42,uname:'Listener',face}})};
+    }}};
+    const account = await plugin.accountSummary(client);
+    assert.equal(account.id, '42');
+    assert.equal(account.avatarUrl, face.includes('hdslb') ? 'https://i0.hdslb.com/user.png' : undefined);
+  }
+});
