@@ -1,12 +1,14 @@
 {
   "id": "org.melox.bilibili",
   "name": "Bilibili",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "apiVersion": 1,
   "entry": "index.js",
   "capabilities": [
     "search",
+    "lyricLookup",
     "playback",
+    "download",
     "ui",
     "authentication",
     "userLibrary",
@@ -20,7 +22,8 @@
     "upos-sz-mirrorali.bilivideo.com",
     "upos-sz-mirrorcos.bilivideo.com",
     "upos-sz-mirrorhw.bilivideo.com",
-    "upos-sz-mirror08c.bilivideo.com"
+    "upos-sz-mirror08c.bilivideo.com",
+    "passport.bilibili.com"
   ],
   "contributions": [
     {
@@ -32,6 +35,11 @@
       "id": "player-parts",
       "title": "视频分 P",
       "slot": "playerMenu"
+    },
+    {
+      "id": "login",
+      "title": "扫码登录插件账号",
+      "slot": "pluginDetails"
     }
   ],
   "authentication": {
@@ -41,5 +49,6 @@
     "domains": [
       "api.bilibili.com"
     ]
-  }
+  },
+  "loginJarHost": "passport.bilibili.com"
 }

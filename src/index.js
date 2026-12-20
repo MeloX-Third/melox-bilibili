@@ -196,12 +196,129 @@
   }
 
   const qualityOrder = {
-    standard: [30216], high: [30232, 30216], lossless: [30280, 30232, 30216],
-    hiResolution: [30280, 30232, 30216], master: [30280, 30232, 30216], immersive: [30250, 30280, 30232, 30216],
+    standard: [30216], high: [30232, 30216], lossless: [30251, 30280, 30232, 30216],
+    hiResolution: [30251, 30280, 30232, 30216], master: [30251, 30280, 30232, 30216], immersive: [30250, 30280, 30232, 30216],
   };
-  const tiers = { 30216: 'standard', 30232: 'high', 30280: 'lossless', 30250: 'immersive' };
+  const tiers = { 30216: 'standard', 30232: 'high', 30280: 'high', 30251: 'lossless', 30250: 'immersive' };
 
+  const qrTitle='哔哩哔哩扫码登录',qrCookie='SESSDATA',qrHeaders={Referer:'https://passport.bilibili.com/login'};
+  const qrUrl=/^https:\/\/(?:passport|www)\.bilibili\.com\/[^\s\\]+$/;
+  const qrEndpoint='https://passport.bilibili.com/x/passport-login/web/qrcode/';
+  async function qrStart(host) {
+    const root=await qrRequest(host,qrEndpoint+'generate');
+    if(root.code!==0) fail('NETWORK_REQUEST_FAILED');
+    return {url:root.data.url,key:root.data.qrcode_key};
+  }
+  async function qrPoll(host,state) {
+    const result=await qrRequest(host,qrEndpoint+'poll?qrcode_key='+encodeURIComponent(state.key));
+    if(result.rateLimited) return 'limited';
+    if(result.code!==0) return 'error';
+    return ({86101:'waiting',86090:'scanned',86038:'expired',0:'confirmed'})[result.data?.code];
+  }
+  // The challenge dies with the runtime. Only a user click can start or commit a login.
+  async function qrState(host) {
+    if (!host.auth?.pendingLogin) return null;
+    const state=JSON.parse(await host.auth.pendingLogin() || 'null');
+    return state && state.until>Date.now() && state.until<=Date.now()+300000 ? state : null;
+  }
+  async function qrPage(host) {
+    const state=await qrState(host);
+    const controls=[];
+    const page={template:'connection',title:qrTitle,controls};
+    if(!host.auth?.pendingLogin) {
+      controls.push({type:'status',id:'upgrade',label:'扫码登录',value:'请更新宿主后再使用扫码登录'});
+    } else if(!state) {
+      controls.push({type:'button',id:'begin',label:host.account?'扫码添加另一个账号':'生成登录二维码'});
+    } else {
+      if(state.confirmed) controls.push({type:'button',id:'confirm',label:'保存并切换至已确认的插件账号'});
+      else {
+        controls.push({type:'qr',id:'scan',label:state.scanned?'请在手机上确认':'请使用官方客户端扫码',value:state.url});
+        page.pollIntervalMs=3000;page.pollControl='poll';
+      }
+      controls.push({type:'button',id:'cancel',label:'取消本次登录'});
+    }
+    return page;
+  }
+  async function qrAction(control,host) {
+    const auth=host.auth;
+    if(!auth?.pendingLogin || !auth.loginReady) fail('UNSUPPORTED_OPERATION');
+    if(control==='cancel') {await auth.clearJar();return {refresh:true};}
+    if(control==='begin') {
+      await auth.clearJar();
+      const data=await qrStart(host);
+      if(typeof data.key!=='string'||!data.key||data.key.length>1024||typeof data.url!=='string'||data.url.length>512||!qrUrl.test(data.url)) fail('PLUGIN_ERROR');
+      await auth.setPendingLogin(JSON.stringify({...data,until:Date.now()+180000}));
+      return {refresh:true};
+    }
+    const state=await qrState(host);
+    if(!state) {await auth.clearJar();return {message:'二维码已过期',refresh:true};}
+    if(control==='confirm' && state.confirmed && await auth.loginReady()) {
+      await auth.commitSession({displayName:qrTitle,jarFields:{token:qrCookie}});
+      return {message:'已添加插件账号',refresh:true};
+    }
+    if(control!=='poll'||state.confirmed) fail('INVALID_ARGUMENT');
+    let result;
+    try {result=await qrPoll(host,state);} catch (_) {result='error';}
+    if(result==='waiting') return {refresh:false};
+    if(result==='scanned'||result==='confirmed' && await auth.loginReady()) {
+      if(result==='scanned'&&state.scanned) return {refresh:false};
+      await auth.setPendingLogin(JSON.stringify({...state,scanned:true,confirmed:result==='confirmed'}));
+      return {refresh:true};
+    }
+    await auth.clearJar();
+    return {message:({expired:'二维码已过期',blocked:'请在官方客户端完成验证',limited:'请求受限，请稍后再试'})[result]||'登录未确认，请重新扫码',refresh:true};
+  }
+  async function qrRequest(host,url,body) {
+    const result=await host.http.request({url,jar:'login',headers:{Accept:'application/json',...qrHeaders,
+      ...(body?{'Content-Type':'application/x-www-form-urlencoded'}:{})},...(body?{method:'POST',body}:{})});
+    if(result.status===429) return {rateLimited:true};
+    if(result.status!==200) fail('NETWORK_REQUEST_FAILED');
+    return JSON.parse(result.body);
+  }
   globalThis.meloxPlugin = {
+    async lyricLookup(raw, uploader) {
+      if(typeof raw!=='string'||raw.length>1024||typeof uploader!=='string'||uploader.length>512) throw {code:'INVALID_ARGUMENT'};
+      const noise=/(?:官方(?:完整版)?|official(?:\s+(?:music\s+)?video)?|\b(?:mv|4k|8k|hi-res)\b|动态歌词|歌词版|完整版|高清|无损|杜比|纯享版|单曲循环)/gi;
+      const versions=/\b(?:live|remix|dj|mix|acoustic|instrumental)\b|现场版?|重混|混音版?|电音版?|伴奏版?/gi;
+      const normalized=raw.replace(/<\/?em[^>]*>/gi,'').replace(/[|｜]/g,' ').replace(/[\uFE0F\u200D\u200B]/g,'')
+        .replace(noise,' ').replace(/\s+/g,' ').replace(/^[\s\-_·:：!！?？]+|[\s\-_·:：!！?？]+$/g,'');
+      const tags=[...new Set(normalized.match(versions)??[])];
+      const retain=v=>{
+        let value=v.replace(/[【\[（(]([^】\]）)]+)[】\]）)]/g,(_,tag)=>tag.match(versions)?tag:'')
+          .replace(/\s+/g,' ').replace(/^[\s\-_·:：]+|[\s\-_·:：]+$/g,'');
+        if(!value) return '';
+        for(const tag of tags) if(!value.toLowerCase().includes(tag.toLowerCase())) value+=` ${tag}`;
+        return value;
+      };
+      const items=[],seen=new Set();
+      const add=(title,artist)=>{
+        title=title.trim().slice(0,512);artist=artist?.trim().slice(0,512);
+        const key=JSON.stringify([title.toLowerCase(),artist?.toLowerCase()??'']);
+        if(!title||seen.has(key)||items.length>=24) return;
+        seen.add(key);items.push({title,...(artist?{artist}:{})});
+      };
+      const quoted=[...normalized.matchAll(/《([^》]{1,100})》/g),...normalized.matchAll(/「([^」]{1,100})」/g)];
+      for(const m of quoted.reverse()) {const title=retain(m[1]);add(title);add(title,uploader);}
+      for(const pattern of [/\s*[/／\\]\s*/,/\s+(?:feat\.?|ft\.?|with)\s+/i]) {
+        const parts=normalized.split(pattern).map(retain).filter(Boolean);
+        if(parts.length>1) {add(parts[0]);add(parts[0],parts.slice(1).join(' '));}
+      }
+      for(const separator of [' - ',' – ',' — ','_','－']) {
+        const at=normalized.indexOf(separator);
+        if(at<0) continue;
+        const left=retain(normalized.slice(0,at)),right=retain(normalized.slice(at+separator.length));
+        if(left&&right) {add(right);add(right,left);add(left,right);}
+        break;
+      }
+      const title=retain(normalized.replace(/《[^》]+》|「[^」]+」/g,' '));
+      add(title);add(title,uploader);return {items};
+    },
+    async resolveDownload(item, quality, host) {
+      if (item?.availability === 'previewOnly' || item?.availability === 'unavailable') return { type: 'unavailable' };
+      const result = await globalThis.meloxPlugin.resolvePlayback(item, quality, host);
+      if (result.type === 'preview') return { type: 'unavailable', reason: '试听片段不能作为完整曲目保存' };
+      return result;
+    },
     accountSummary: readAccount,
     async authenticationStatus(host) {
       const account = await readAccount(host);
@@ -247,17 +364,25 @@
       if (result.code === -101 || result.code === -403) return { type: 'loginRequired' };
       if (result.code !== 0) return { type: 'unavailable' };
       const dash = result.data?.dash;
+      const durationMs = Number(result.data?.timelength);
+      const preview = item.availability === 'previewOnly' || Number(result.data?.is_preview) === 1 ||
+        (durationMs > 0 && durationMs + 5000 < item.durationMs);
       const tracks = [...(dash?.audio ?? []), ...(dash?.flac?.audio ? [dash.flac.audio] : []), ...(dash?.dolby?.audio ?? [])];
       for (const id of qualityOrder[quality] ?? qualityOrder.high) {
         for (const audio of tracks.filter(entry => entry?.id === id)) {
           const options = [audio.baseUrl ?? audio.base_url, ...(audio.backupUrl ?? audio.backup_url ?? [])];
           const url = options.map(option => permittedUrl(option, media)).find(Boolean);
-          if (url) return { type: 'playable', url, actualQuality: tiers[id], headers: { Referer: `${referer}video/${bvid}` }, format: 'audio/mp4' };
+          if (url && preview) return { type: 'preview', url,
+            ...(Number.isInteger(durationMs) && durationMs > 0 && durationMs <= 86400000 ? {durationMs} : {}) };
+          const bitrate = Number(audio.bandwidth);
+          if (url) return { type: 'playable', url, actualQuality: tiers[id],
+            ...(Number.isSafeInteger(bitrate) && bitrate > 0 && bitrate <= 2147483647 ? {bitrate} : {}), headers: { Referer: `${referer}video/${bvid}` }, format: 'audio/mp4' };
         }
       }
       return { type: 'unavailable' };
     },
-    async uiPage({ scope, index }, host) {
+    async uiPage({ scope, index, entry }, host) {
+      if(entry==='login') return qrPage(host);
       const match = identity(scope?.id);
       if (!match) return { title: '视频分 P', template: 'collection', controls: [], tracks: [] };
       const [, bvid] = match;
@@ -269,6 +394,6 @@
         tracks: parts.slice(start, start + 30).map(part => track(bvid, part.cid, part.part || info.title, info.owner?.name, info.pic, part.duration)).filter(Boolean),
       };
     },
-    async uiAction() { return { refresh: false }; },
+    async uiAction(req,host) { return req?.entry==='login'?qrAction(req.control,host):{refresh:false}; },
   };
 })();
