@@ -159,3 +159,41 @@ test('account summary includes only an avatar on the declared image domains', as
     assert.equal(account.avatarUrl, face.includes('hdslb') ? 'https://i0.hdslb.com/user.png' : undefined);
   }
 });
+
+test('a pinned replacement uses its own duration and only reorders supplied same-quality CDN addresses', async () => {
+  const replacement = 'BVabcdefghij';
+  const cdn = 'https://upos-sz-mirrorali.bilivideo.com/provided.m4s?deadline=1900000000&value=original';
+  const first = 'https://upos-sz-mirrorcos.bilivideo.com/first.m4s';
+  const mock = host(url => {
+    assert.equal(url.searchParams.get('bvid'), replacement);
+    assert.equal(url.searchParams.get('cid'), '24');
+    return {code:0,data:{timelength:230000,dash:{audio:[{id:30232,baseUrl:first,backupUrl:[cdn]},
+      {id:30216,baseUrl:'https://upos-sz-mirrorali.bilivideo.com/lower.m4s'}]}}};
+  });
+  const target = {id:`${replacement}:24`,durationMs:231000,preferOfficial:true};
+  const original = {id:`${bvid}:12`,durationMs:900000,bilibiliMediaTarget:target};
+  const result = await plugin.resolvePlayback(original,'high',mock);
+  assert.equal(result.type,'playable');
+  assert.equal(result.url,cdn);
+  assert.equal(result.actualQuality,'high');
+  assert.equal(original.id,`${bvid}:12`);
+  assert.equal((await plugin.resolvePlayback({...original,bilibiliMediaTarget:{...target,preferOfficial:false}},'high',mock)).url,first);
+});
+
+
+test('folder detail preserves video parts or rejects the window as a whole', async () => {
+  const client = host(url => url.pathname.endsWith('/view')
+    ? { code: 0, data: { bvid, pages: [{ cid: 41 }, { cid: 42 }] } }
+    : { code: 0, data: { info: { id: 7, media_count: 1 }, medias: [{ bvid, page: 2 }] } });
+  const value = await plugin.playlistDetail('7', 1, 5, client);
+  assert.deepEqual(Array.from(value.tracks.items, row => row.id), [`${bvid}:41`, `${bvid}:42`]);
+  assert.equal(value.summary.trackCount, 1);
+  assert.equal(value.tracks.total, undefined);
+  await assert.rejects(plugin.playlistDetail('7', 1, 1, client), { code: 'UNSUPPORTED_OPERATION' });
+  const incomplete = host(url => url.pathname.endsWith('/view')
+    ? { code: 0, data: { bvid, pages: [{ cid: 41 }] } }
+    : { code: 0, data: { medias: [{ bvid, page: 2, cid: 41 }] } });
+  await assert.rejects(plugin.playlistDetail('7', 1, 5, incomplete), { code: 'CONFLICT' });
+  const other = host(() => ({ code: 0, data: { info: { id: 8 }, medias: [] } }));
+  await assert.rejects(plugin.playlistDetail('7', 1, 5, other), { code: 'CONFLICT' });
+});

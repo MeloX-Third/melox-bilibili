@@ -156,40 +156,31 @@
     if (result.code !== 0) fail('NETWORK_REQUEST_FAILED');
     const data = result.data ?? {};
     const records = season ? data.archives : data.medias;
-    const rows = Array.isArray(records) ? records : [];
-    const videos = [];
-    for (const row of rows.slice(0, size)) {
+    const metadata = season ? data.meta : data.info;
+    const differentId = (actual, expected) => actual != null && (!numeric(actual) || String(actual) !== expected);
+    if (season ? differentId(metadata?.season_id, season[2]) : differentId(metadata?.id, id)) fail('CONFLICT');
+    const rows = records ?? (data.has_more === false ? [] : null);
+    if (!Array.isArray(rows) || rows.length > size || (!rows.length && data.has_more === true)) fail('CONFLICT');
+    const items = [];
+    for (const row of rows) {
       if (!season && row.type != null && row.type !== 2) continue;
       const bvid = row.bvid || row.bv_id;
       if (!bvidPattern.test(bvid ?? '')) continue;
-      const detail = (row.page > 1 || !(row.cid || row.ugc?.first_cid))
-        ? await view(host, bvid).catch(() => null) : null;
+      const multiPart = Number.isSafeInteger(row.page) && row.page > 1;
+      const detail = (multiPart || !(row.cid || row.ugc?.first_cid)) ? await view(host, bvid) : null;
+      if (detail?.bvid != null && detail.bvid !== bvid) fail('CONFLICT');
       const parts = Array.isArray(detail?.pages) && detail.pages.length ? detail.pages : [
         { cid: detail?.cid || row.cid || row.ugc?.first_cid, duration: row.duration },
       ];
-      const tracks = [];
+      if (multiPart && parts.length !== row.page) fail('CONFLICT');
       for (const part of parts) {
-        if (tracks.length >= pageSize) {
-          if (pageSize === 100) fail('UNSUPPORTED_OPERATION');
-          break;
-        }
         const title = part.part && part.part !== row.title ? `${row.title ?? ''} - ${part.part}` : row.title;
         const item = track(bvid, part.cid, title, row.upper?.name || detail?.owner?.name, row.pic || row.cover, part.duration);
-        if (item) tracks.push(item);
+        if (!item) fail('CONFLICT');
+        if (items.length === pageSize) fail('UNSUPPORTED_OPERATION');
+        items.push(item);
       }
-      if (tracks.length) videos.push(tracks);
     }
-    // The host requests the full window when adapting old folder pages.
-    if (pageSize === 100 && videos.reduce((sum, tracks) => sum + tracks.length, 0) > pageSize) {
-      fail('UNSUPPORTED_OPERATION');
-    }
-    let extraSlots = pageSize - videos.length;
-    const items = videos.flatMap(tracks => {
-      const count = Math.min(tracks.length, 1 + extraSlots);
-      extraSlots -= count - 1;
-      return tracks.slice(0, count);
-    });
-    const metadata = season ? data.meta : data.info;
     const total = season ? (data.page?.total ?? metadata?.total) : metadata?.media_count;
     const hasMore = typeof data.has_more === 'boolean' ? data.has_more
       : Number.isSafeInteger(total) ? page * size < total : rows.length >= size;
@@ -359,21 +350,30 @@
       return { ...empty, items, hasMore: start + batchSize < results.length || (Number.isSafeInteger(pages) && apiPage < pages) };
     },
     async resolvePlayback(item, quality, host) {
-      const match = identity(item.id);
-      if (!match || !Number.isSafeInteger(Number(match[2]))) return { type: 'unavailable' };
+      const original = identity(item.id);
+      const target = item.bilibiliMediaTarget;
+      const match = target == null ? original : identity(target.id);
+      if (!original || !match || !Number.isSafeInteger(Number(match[2]))) return { type: 'unavailable' };
       const [, bvid, cid] = match;
+      const targetDuration = target?.durationMs ?? (target == null ? item.durationMs : undefined);
       const result = await signedRequest(host, '/x/player/wbi/playurl', { bvid, cid, qn: 127, fnval: 4048, fnver: 0, fourk: 1 });
       if (result.code === -101 || result.code === -403) return { type: 'loginRequired' };
       if (result.code !== 0) return { type: 'unavailable' };
       const dash = result.data?.dash;
       const durationMs = Number(result.data?.timelength);
       const preview = item.availability === 'previewOnly' || Number(result.data?.is_preview) === 1 ||
-        (durationMs > 0 && durationMs + 5000 < item.durationMs);
+        (durationMs > 0 && durationMs + 5000 < targetDuration);
       const tracks = [...(dash?.audio ?? []), ...(dash?.flac?.audio ? [dash.flac.audio] : []), ...(dash?.dolby?.audio ?? [])];
       for (const id of qualityOrder[quality] ?? qualityOrder.high) {
-        for (const audio of tracks.filter(entry => entry?.id === id)) {
+        const eligible = tracks.filter(entry => entry?.id === id).flatMap(audio => {
           const options = [audio.baseUrl ?? audio.base_url, ...(audio.backupUrl ?? audio.backup_url ?? [])];
-          const url = options.map(option => permittedUrl(option, media)).find(Boolean);
+          return options.map(option => permittedUrl(option, media)).filter(Boolean).map(url => ({audio,url}));
+        });
+        if (target?.preferOfficial === true) {
+          const hosts = [...media];
+          eligible.sort((left,right) => hosts.indexOf(left.url.split('/')[2].toLowerCase()) - hosts.indexOf(right.url.split('/')[2].toLowerCase()));
+        }
+        for (const {audio,url} of eligible) {
           if (url && preview) return { type: 'preview', url,
             ...(Number.isInteger(durationMs) && durationMs > 0 && durationMs <= 86400000 ? {durationMs} : {}) };
           const bitrate = Number(audio.bandwidth);
