@@ -270,41 +270,68 @@
   }
   globalThis.meloxPlugin = {
     async lyricLookup(raw, uploader) {
-      if(typeof raw!=='string'||raw.length>1024||typeof uploader!=='string'||uploader.length>512) throw {code:'INVALID_ARGUMENT'};
-      const noise=/(?:官方(?:完整版)?|official(?:\s+(?:music\s+)?video)?|\b(?:mv|4k|8k|hi-res)\b|动态歌词|歌词版|完整版|高清|无损|杜比|纯享版|单曲循环)/gi;
-      const versions=/\b(?:live|remix|dj|mix|acoustic|instrumental)\b|现场版?|重混|混音版?|电音版?|伴奏版?/gi;
-      const normalized=raw.replace(/<\/?em[^>]*>/gi,'').replace(/[|｜]/g,' ').replace(/[\uFE0F\u200D\u200B]/g,'')
-        .replace(noise,' ').replace(/\s+/g,' ').replace(/^[\s\-_·:：!！?？]+|[\s\-_·:：!！?？]+$/g,'');
-      const tags=[...new Set(normalized.match(versions)??[])];
-      const retain=v=>{
-        let value=v.replace(/[【\[（(]([^】\]）)]+)[】\]）)]/g,(_,tag)=>tag.match(versions)?tag:'')
-          .replace(/\s+/g,' ').replace(/^[\s\-_·:：]+|[\s\-_·:：]+$/g,'');
-        if(!value) return '';
-        for(const tag of tags) if(!value.toLowerCase().includes(tag.toLowerCase())) value+=` ${tag}`;
-        return value;
-      };
-      const items=[],seen=new Set();
-      const add=(title,artist)=>{
-        title=title.trim().slice(0,512);artist=artist?.trim().slice(0,512);
-        const key=JSON.stringify([title.toLowerCase(),artist?.toLowerCase()??'']);
-        if(!title||seen.has(key)||items.length>=24) return;
-        seen.add(key);items.push({title,...(artist?{artist}:{})});
-      };
-      const quoted=[...normalized.matchAll(/《([^》]{1,100})》/g),...normalized.matchAll(/「([^」]{1,100})」/g)];
-      for(const m of quoted.reverse()) {const title=retain(m[1]);add(title);add(title,uploader);}
-      for(const pattern of [/\s*[/／\\]\s*/,/\s+(?:feat\.?|ft\.?|with)\s+/i]) {
-        const parts=normalized.split(pattern).map(retain).filter(Boolean);
-        if(parts.length>1) {add(parts[0]);add(parts[0],parts.slice(1).join(' '));}
+      if (typeof raw !== 'string' || raw.length > 1024 || typeof uploader !== 'string' || uploader.length > 512) {
+        throw {code:'INVALID_ARGUMENT'};
       }
-      for(const separator of [' - ',' – ',' — ','_','－']) {
-        const at=normalized.indexOf(separator);
-        if(at<0) continue;
-        const left=retain(normalized.slice(0,at)),right=retain(normalized.slice(at+separator.length));
-        if(left&&right) {add(right);add(right,left);add(left,right);}
+      // Follow the legacy ordered candidates; this hook cannot select media or call the host.
+      const noise = /(?:官方(?:完整版)?|official(?:[ \t\n\r\f\v]+(?:music[ \t\n\r\f\v]+)?video)?|mv|4k|8k|hi-res|动态歌词|歌词版|完整版|高清|无损|杜比|纯享版|单曲循环)/giu;
+      const versions = /\b(?:live|remix|dj|mix|acoustic|instrumental)\b|现场版?|重混|混音版?|电音版?|伴奏版?/gi;
+      const kotlinSpace = /^[\u0009-\u000d\u001c-\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/u;
+      const thinTrim = text => text.replace(/^[\u0009-\u000d\u001c-\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u001c-\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu, '');
+      const collapse = value => value.replace(/[ \t\n\r\f\v]+/g, ' ');
+      const identity = value => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+      const normalized = collapse(thinTrim(raw.replace(/<\/?em[^>]*>/gi, '')).replace(/[|｜]/g, ' ')
+        .replace(/[\uFE0F\u200D\u200B]/g, '').replace(noise, ' ')).replace(/^[ \-_·:：!！?？]+|[ \-_·:：!！?？]+$/g, '');
+      if (kotlinSpace.test(normalized)) return {items:[]};
+      const tags = [...new Set(normalized.match(versions) ?? [])];
+      const retain = rawValue => {
+        let value = collapse(rawValue.replace(/[【\[（(]([^】\]）)]+)[】\]）)]/g, (_, tag) => tag.match(versions) ? tag : ''))
+          .replace(/^[ \-_·:：]+|[ \-_·:：]+$/g, '');
+        if (kotlinSpace.test(value)) return value;
+        for (const tag of tags) {
+          if (!value.toLowerCase().includes(tag.toLowerCase())) value += ' ' + tag;
+        }
+        return thinTrim(value);
+      };
+      const items = [], seen = new Set();
+      const add = (title, artist) => {
+        if (kotlinSpace.test(title)) return;
+        const key = JSON.stringify([identity(title), identity(artist ?? '')]);
+        if (seen.has(key)) return;
+        seen.add(key);
+        items.push({title, ...(artist != null && !kotlinSpace.test(artist) ? {artist} : {})});
+      };
+      const quoted = [...normalized.matchAll(/《([^》]{1,100})》/gu), ...normalized.matchAll(/「([^」]{1,100})」/gu)];
+      for (const match of quoted.reverse()) {
+        const title = retain(match[1]);
+        add(title);
+        add(title, uploader);
+      }
+      for (const pattern of [/[ \t\n\r\f\v]*[/／\\][ \t\n\r\f\v]*/, /[ \t\n\r\f\v]+(?:feat\.?|ft\.?|with)[ \t\n\r\f\v]+/i]) {
+        const parts = normalized.split(pattern).map(retain).filter(part => !kotlinSpace.test(part));
+        if (parts.length > 1) {
+          add(parts[0]);
+          add(parts[0], parts.slice(1).join(' '));
+        }
+      }
+      for (const separator of [' - ', ' – ', ' — ', '_', '－']) {
+        const at = normalized.indexOf(separator);
+        if (at < 0) continue;
+        const left = retain(normalized.slice(0, at)), right = retain(normalized.slice(at + separator.length));
+        if (!kotlinSpace.test(left) && !kotlinSpace.test(right)) {
+          add(right);
+          add(right, left);
+          add(left, right);
+        }
         break;
       }
-      const title=retain(normalized.replace(/《[^》]+》|「[^」]+」/g,' '));
-      add(title);add(title,uploader);return {items};
+      const title = retain(normalized.replace(/《[^》]+》|「[^」]+」/g, ' '));
+      add(title);
+      add(title, uploader);
+      // An empty plugin result selects the original native candidate list, not a truncated copy.
+      if (items.length > 24 || items.some(item => !identity(item.title) || [...item.title].length > 512 ||
+        (item.artist != null && [...item.artist].length > 512))) return {items:[]};
+      return {items};
     },
     async resolveDownload(item, quality, host) {
       if (item?.availability === 'previewOnly' || item?.availability === 'unavailable') return { type: 'unavailable' };
