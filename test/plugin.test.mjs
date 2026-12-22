@@ -124,21 +124,25 @@ test('folder list preserves the legacy window and does not report an incomplete 
 
 test('a multipart favorite cannot hide later videos on the same page', async () => {
   const second = 'BVabcdefghij';
-  const detail = await plugin.playlistDetail('7', 2, 5, host(url => {
+  const read = partCount => plugin.playlistDetail('7', 2, 5, host(url => {
     if (url.pathname.endsWith('/view')) {
       assert.equal(url.searchParams.get('bvid'), bvid);
-      return { code: 0, data: { pages: Array.from({ length: 8 }, (_, i) => ({ cid: i + 1 })) } };
+      return { code: 0, data: { pages: Array.from({ length: partCount }, (_, i) => ({ cid: i + 1 })) } };
     }
     assert.equal(url.searchParams.get('pn'), '2');
     assert.equal(url.searchParams.get('ps'), '5');
     return { code: 0, data: { has_more: false, medias: [
-      { bvid, page: 8 }, { bvid: second, cid: 42 },
+      { bvid, page: partCount }, { bvid: second, cid: 42 },
       { bvid: 'BV0123456789', cid: 77, type: 12 },
     ] } };
   }));
+  const detail = await read(4);
   assert.deepEqual(Array.from(detail.tracks.items, track => track.id),
     [`${bvid}:1`, `${bvid}:2`, `${bvid}:3`, `${bvid}:4`, `${second}:42`]);
   assert.equal(detail.tracks.hasMore, false);
+  // The next upstream page advances by video, not by part. Returning a clipped
+  // list as terminal would silently lose the remaining four parts.
+  await assert.rejects(read(8), { code: 'UNSUPPORTED_OPERATION' });
 });
 
 
