@@ -349,8 +349,8 @@
     searchPlaylists: folderPage,
     userPlaylists: (page, size, host) => folderPage('', page, size, host),
     playlistDetail: readFolder,
-    async savedAlbums(page, pageSize) { return { items: [], page, pageSize, hasMore: false }; },
-    async followedArtists(page, pageSize) { return { items: [], page, pageSize, hasMore: false }; },
+    async savedAlbums() { fail('UNSUPPORTED_OPERATION'); },
+    async followedArtists() { fail('UNSUPPORTED_OPERATION'); },
     async search(keyword, page, pageSize, host) {
       const empty = { items: [], page, pageSize, hasMore: false };
       if (!keyword.trim()) return empty;
