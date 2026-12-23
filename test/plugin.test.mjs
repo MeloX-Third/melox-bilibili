@@ -201,3 +201,20 @@ test('folder detail preserves video parts or rejects the window as a whole', asy
   const other = host(() => ({ code: 0, data: { info: { id: 8 }, medias: [] } }));
   await assert.rejects(plugin.playlistDetail('7', 1, 5, other), { code: 'CONFLICT' });
 });
+
+test('guest search reads the first part without downloading full video detail', async () => {
+  const page = await plugin.search('video', 1, 1, host(url => {
+    if (url.pathname.includes('/wbi/')) return {code:0, data:{result:[{bvid, title:'Guest'}]}};
+    assert.equal(url.pathname, '/x/player/pagelist');
+    assert.equal(url.searchParams.get('bvid'), bvid);
+    return {code:0, data:[{page:2,cid:111},{page:1,cid:222,duration:90}]};
+  }));
+  assert.equal(page.items[0].id, bvid + ':222');
+  assert.equal(page.items[0].durationMs, 90000);
+});
+
+test('an incomplete search envelope must not look like an empty result page', async () => {
+  await assert.rejects(plugin.search('video', 1, 1, host(() => ({code:0, data:{}}))), {code:'NETWORK_REQUEST_FAILED'});
+  const empty = await plugin.search('video', 1, 1, host(() => ({code:0, data:{numResults:0}})));
+  assert.equal(empty.items.length, 0);
+});

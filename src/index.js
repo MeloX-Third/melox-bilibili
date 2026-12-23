@@ -362,17 +362,28 @@
       const result = await signedRequest(host, '/x/web-interface/wbi/search/type', { keyword, search_type: 'video', page: apiPage, page_size: apiPageSize });
       if (result.code === -101 || result.code === -403) fail('LOGIN_REQUIRED');
       if (result.code !== 0) fail('NETWORK_REQUEST_FAILED');
-      const results = Array.isArray(result.data?.result) ? result.data.result : [];
+      const results = result.data?.result;
+      if (!Array.isArray(results)) {
+        if (results == null && result.data?.numResults === 0) return empty;
+        fail('NETWORK_REQUEST_FAILED');
+      }
       const rows = results.slice(start, start + batchSize);
       const items = [];
       for (const row of rows) {
         if (!bvidPattern.test(row.bvid ?? '')) continue;
-        const info = row.cid ? row : await view(host, row.bvid).catch(() => null);
+        let info = row;
+        if (!row.cid) {
+          // Search only needs the first part. The full video detail may exceed the broker limit.
+          const pages = await request(host, '/x/player/pagelist', queryString({ bvid: row.bvid }));
+          if (pages.code !== 0 || !Array.isArray(pages.data)) continue;
+          info = pages.data.find(part => part?.page === 1);
+        }
         if (!info) continue;
         const seconds = typeof info.duration === 'number' ? info.duration : String(info.duration ?? '').split(':').reduce((total, value) => total * 60 + Number(value), 0);
         const item = track(row.bvid, info.cid, row.title, row.author, row.pic, seconds);
         if (item) items.push(item);
       }
+      if (rows.length && !items.length) fail('NETWORK_REQUEST_FAILED');
       const pages = result.data?.numPages;
       return { ...empty, items, hasMore: start + batchSize < results.length || (Number.isSafeInteger(pages) && apiPage < pages) };
     },
