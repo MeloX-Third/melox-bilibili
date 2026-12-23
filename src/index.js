@@ -362,6 +362,7 @@
       const result = await signedRequest(host, '/x/web-interface/wbi/search/type', { keyword, search_type: 'video', page: apiPage, page_size: apiPageSize });
       if (result.code === -101 || result.code === -403) fail('LOGIN_REQUIRED');
       if (result.code !== 0) fail('NETWORK_REQUEST_FAILED');
+      if (result.data?.v_voucher) fail('VERIFICATION_REQUIRED');
       const results = result.data?.result;
       if (!Array.isArray(results)) {
         if (results == null && result.data?.numResults === 0) return empty;

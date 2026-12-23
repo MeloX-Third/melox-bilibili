@@ -218,3 +218,8 @@ test('an incomplete search envelope must not look like an empty result page', as
   const empty = await plugin.search('video', 1, 1, host(() => ({code:0, data:{numResults:0}})));
   assert.equal(empty.items.length, 0);
 });
+
+test('a verification challenge is neither a network failure nor an empty page', async () => {
+  const mock = host(() => ({code:0, data:{v_voucher:'fixture'}}));
+  await assert.rejects(plugin.search('video', 1, 5, mock), {code:'VERIFICATION_REQUIRED'});
+});
